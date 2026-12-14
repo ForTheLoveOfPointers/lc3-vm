@@ -1,7 +1,12 @@
+use std::fs;
+use std::path::PathBuf;
+
+use crate::cpu::PC_START;
+
 const MEM_SIZE: usize = usize::pow(2, 16);
 
 pub struct Memory {
-    internal: [u8; MEM_SIZE],
+    internal: [u16; MEM_SIZE],
 }
 
 impl Memory {
@@ -11,7 +16,33 @@ impl Memory {
         }
     }
 
-    pub fn get_byte(&self, i: usize) -> u8 {
+    pub fn set_program(&mut self, program: PathBuf) -> Result<(), String> {
+        let program_bytes = fs::read(&program)
+            .map_err(|e| format!("Error reading program {:?}: {}", program, e))?;
+
+        if program_bytes.len() % 2 != 0 {
+            return Err("Program size must be an even number of bytes".to_string());
+        }
+
+        let start = PC_START as usize;
+        let word_count = program_bytes.len() / 2;
+
+        if start + word_count > MEM_SIZE {
+            return Err("Program does not fit in memory".to_string());
+        }
+
+        for (i, pair) in program_bytes.chunks_exact(2).enumerate() {
+            self.internal[start + i] = u16::from_be_bytes([pair[0], pair[1]]);
+        }
+
+        Ok(())
+    }
+
+    pub fn get_word(&self, i: usize) -> u16 {
         self.internal[i]
+    }
+
+    pub fn set_word(&mut self, i: usize, w: u16) {
+        self.internal[i] = w;
     }
 }

@@ -1,4 +1,4 @@
-const PC_START: u16 = 0x3000;
+pub const PC_START: u16 = 0x3000;
 
 pub enum Condition {
     POS = 1 << 0,
@@ -78,4 +78,12 @@ impl Registers {
 
 pub struct Cpu {
     pub registers: Registers,
+}
+
+impl Cpu {
+    pub fn new() -> Self {
+        Cpu {
+            registers: Registers::new(),
+        }
+    }
 }
