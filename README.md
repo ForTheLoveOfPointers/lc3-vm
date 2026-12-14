@@ -1,97 +1,156 @@
-<p align="center">
-  <img src="assets/banner.svg" alt="LC-3 VM — A hand-written LC-3 virtual machine in Rust" width="100%">
-</p>
+# LC-3 VM
 
-<p align="center">
-  <img src="https://img.shields.io/badge/Rust-2024_Edition-orange?style=flat-square&logo=rust&logoColor=white" alt="Rust 2024">
-  <img src="https://img.shields.io/badge/ISA-LC--3-yellow?style=flat-square" alt="LC-3 ISA">
-  <img src="https://img.shields.io/badge/status-in_progress-blue?style=flat-square" alt="Status: in progress">
-  <img src="https://img.shields.io/badge/architecture-16--bit-informational?style=flat-square" alt="16-bit architecture">
-</p>
+A small LC-3 virtual machine written in Rust. It loads a compiled LC-3 binary
+into a 65,536-word memory array and executes instructions with a
+fetch-decode-execute loop.
 
-<br>
-
-A small, hand-written **LC-3 virtual machine** in Rust — built from scratch to stay sharp on systems programming, instruction decoding, and clean Rust design. Programs are assembled to raw big-endian 16-bit words and executed by a fetch–decode–execute loop over a flat 65,536-word memory space.
-
-<br>
-
-<p align="center">
-  <img src="assets/architecture.svg" alt="Architecture diagram: program binary loads into memory, CPU fetches, decodes and executes instructions" width="100%">
-</p>
-
-## ✨ Highlights
-
-- **Hand-written core** — no emulator crates or frameworks; every bitfield, flag, and memory access is implemented directly.
-- **Simple memory model** — a flat `[u16; 65,536]` address space with big-endian program loading.
-- **Clean CPU abstraction** — eight general-purpose registers plus `PC` and `COND`, with indexed access and automatic condition-flag updates.
-- **Robust loading** — validates file I/O, odd byte counts, and memory bounds, returning readable errors instead of panicking.
-- **Extensible scaffold** — a clear `match`-based decode loop ready for additional opcodes.
-
-## 🚀 Quick Start
+## Building and running
 
 ```bash
-git clone <your-repo-url>
-cd vm
-
-# Run the included sample LC-3 binary
 cargo run -- --program program/main.lc3
-# => 200 OK
 ```
 
-The bundled `program/main.lc3` is a real compiled LC-3 program:
+The included program clears `R0`, adds `5`, subtracts `2`, then halts:
 
 ```asm
 .ORIG x3000
-    AND  R0, R0, #0     ; x5020 — clear R0
-    ADD  R0, R0, #5     ; x1025 — R0 = 5
-    ADD  R0, R0, #-2    ; x103E — R0 = 3
-    TRAP x25            ; xF025 — HALT
+    AND  R0, R0, #0     ; x5020
+    ADD  R0, R0, #5     ; x1025
+    ADD  R0, R0, #-2    ; x103E
+    TRAP x25            ; xF025
 .END
 ```
 
-## 🧭 Project Layout
+It exits with `200 OK` once `HALT` executes.
+
+## Technical overview
+
+### Components
+
+The VM has two main pieces:
+
+- `Memory` stores `[u16; 65,536]`, indexed by 16-bit address.
+- `Cpu` holds the registers and runs the instruction loop.
 
 ```text
 src/
-├── main.rs          # CLI entry point (clap)
-├── lib.rs           # Library root
-├── memory/
-│   └── mod.rs       # Memory array + big-endian program loader
-├── cpu/
-│   └── mod.rs       # Registers, condition flags, PC_START
-└── lc3/
-    └── mod.rs       # Fetch–decode–execute loop
-program/
-└── main.lc3         # Sample compiled LC-3 binary
-assets/              # Diagrams used in this README
+├── main.rs          CLI entry point
+├── lib.rs
+├── memory/mod.rs    Memory array and program loader
+├── cpu/mod.rs       Registers, condition flags, PC_START
+└── lc3/mod.rs       Fetch-decode-execute loop
 ```
 
-## ⚙️ Current Instruction Set
+### Memory
 
-| Opcode | Mnemonic | Status |
-| :---: | :--- | :---: |
-| `0x1` | `ADD` (register & immediate) | ✅ |
-| `0x5` | `AND` (register & immediate) | ✅ |
-| `0xF` | `TRAP x25` (`HALT`) | ✅ |
-| others | `BR`, `NOT`, `LD`, `ST`, `LDR`, `STR`, `JMP`, `LEA`, `TRAP` routines | 🔜 |
+LC-3 instructions are 16 bits wide, so memory is an array of `u16` values rather
+than bytes. Program binaries are still byte streams on disk; `set_program`
+reads pairs of bytes and converts each pair to one word:
 
-Unsupported opcodes return a descriptive error including the opcode and program counter, making the VM easy to extend incrementally.
+```rust
+u16::from_be_bytes([pair[0], pair[1]])
+```
 
-## 🔧 Design Notes
+This is big-endian, matching the LC-3 object format. The program is loaded at
+`PC_START` (`x3000`), the start of user memory:
 
-- **Big-endian words** — two program bytes are combined with `u16::from_be_bytes`, matching the LC-3 object format. Instruction decoding uses shifts and masks, so it is host-endianness independent.
-- **Program origin** — binaries load at `PC_START` (`x3000`), the standard LC-3 user-program address.
-- **Condition flags** — `update_r_condition_reg` sets `N/Z/P` from the written register's signed value after each ALU operation.
-- **Error handling** — the loader maps I/O failures to `String` errors, validates even length and bounds, and the executor reports unsupported instructions instead of silently continuing.
+```text
+0x0000 ┌──────────────────────────┐
+       │ system / trap vectors    │
+0x3000 ├──────────────────────────┤
+       │ loaded program           │
+       │ ...                      │
+0xFFFF └──────────────────────────┘
+```
 
-## 🗺️ Roadmap
+The loader checks that the file has an even number of bytes and that the
+program fits in memory, returning an error instead of panicking.
 
-- [ ] Complete memory operations: `LD`, `ST`, `LDR`, `STR`, `LEA`
-- [ ] Branches and jumps: `BR`, `JMP`, `RET`
-- [ ] Logic: `NOT`
-- [ ] Full `TRAP` routines (`GETC`, `OUT`, `PUTS`, `IN`, `HALT`)
-- [ ] Assembler tooling and richer sample programs
+### Registers and condition flags
 
----
+`Registers` contains `r0` through `r7`, plus two special-purpose registers:
 
-<p align="center"><em>Built by hand, one instruction at a time.</em></p>
+- `pc` stores the address of the next instruction, initialized to `PC_START`.
+- `cond` stores the result of the last ALU operation.
+
+Condition flags are stored as bit values:
+
+```rust
+pub enum Condition {
+    POS = 1 << 0, // 001
+    ZRO = 1 << 1, // 010
+    NEG = 1 << 2, // 100
+}
+```
+
+After an operation writes a register, `update_r_condition_reg` interprets that
+value as a signed `i16` and sets `cond` to `POS`, `ZRO`, or `NEG`.
+
+### Instruction encoding and decoding
+
+Each instruction is a 16-bit word. The top four bits are the opcode:
+
+```text
+ 15 14 13 12 | 11 10 9 | 8 7 6 | 5 | 4 3 2 1 0
+ └─────┬────┘ └───┬───┘ └──┬──┘ └┬┘ └────┬───┘
+     opcode       fields    ...    immediate / register
+```
+
+For example, `ADD R0, R0, #5` is `0001 000 000 1 00101` (`0x1025`):
+
+- `instruction >> 12` extracts the opcode (`0x1`).
+- `(instruction >> 9) & 0x7` extracts the destination register `DR`.
+- `(instruction >> 6) & 0x7` extracts the first source register `SR1`.
+- `(instruction >> 5) & 0x1` selects immediate or register mode.
+- `instruction & 0x1F` extracts the 5-bit immediate.
+
+Decoding uses shifts and masks on the `u16`, so it does not depend on the host
+machine's endianness.
+
+### Sign extension
+
+Immediate fields are shorter than 16 bits. Negative values must be extended
+with leading ones rather than zeros, otherwise `#-2` would be read as a large
+positive number:
+
+```rust
+fn sign_extend(value: u16, bits: u16) -> u16 {
+    let shift = 16 - bits;
+    (((value << shift) as i16) >> shift) as u16
+}
+```
+
+### Execution loop
+
+`Lc3::run` repeats three steps:
+
+```rust
+loop {
+    let pc = self.cpu.registers.pc;
+    let instruction = self.memory.get_word(pc as usize);
+    self.cpu.registers.pc = pc.wrapping_add(1);
+
+    match instruction >> 12 {
+        0x1 => self.add(instruction),
+        0x5 => self.and(instruction),
+        0xF if instruction & 0xFF == 0x25 => return Ok(()), // HALT
+        _ => return Err(...),
+    }
+}
+```
+
+- Fetch reads the word at `PC`, then increments `PC` so offsets are relative to
+  the next instruction.
+- Decode extracts the opcode with `instruction >> 12`.
+- Execute matches the opcode and updates registers and condition flags.
+
+### Implemented instructions
+
+| Opcode | Instruction | Notes |
+| :---: | :--- | :--- |
+| `0x1` | `ADD` | Register and immediate modes |
+| `0x5` | `AND` | Register and immediate modes |
+| `0xF` | `TRAP x25` | `HALT`, returns from `run` |
+
+Any other opcode returns an error with the opcode and the `PC` where it was
+found. New instructions can be added by extending the match in `run`.
