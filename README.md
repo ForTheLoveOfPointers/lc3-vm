@@ -10,15 +10,26 @@ fetch-decode-execute loop.
 cargo run -- --program program/main.lc3
 ```
 
-The included `program/main.lc3` exercises every implemented trap: it prints a
-prompt with `PUTS`, reads a character with `GETC`, prints it with `OUT`, reads
-another character with `IN`, prints a packed string with `PUTSP`, and halts.
+The included `program/main.lc3` is a compiled real-time snake game. Its LC-3
+assembly source is `program/src/snake.asm`:
+
+- `W`, `A`, `S`, `D` change the snake's direction up, left, down, and right.
+- `Q` quits the game.
+- Eating food grows the snake; reaching length 64 wins.
+- Hitting a wall or the snake's body ends the game.
+
+The snake moves continuously on a fixed delay loop, about 300 ms per tick in
+release builds. Each tick polls one key
+with non-blocking `GETC_NB` (`TRAP x26`), so keys are read without pressing
+Enter, then moves and redraws the 16x12 board using ANSI clear-screen output.
+The source can be reassembled with:
 
 ```bash
-printf 'AB' | cargo run -- --program program/main.lc3
-# outputs:
-# GETC> A
-# Input a character> B Done!
+python3 program/src/assemble.py program/src/snake.asm program/main.lc3
+```
+
+```bash
+printf 'q' | cargo run -- --program program/main.lc3
 ```
 
 ## Technical overview
@@ -120,35 +131,47 @@ fn sign_extend(value: u16, bits: u16) -> u16 {
 
 ### Execution loop
 
-`Lc3::run` repeats three steps:
-
-```rust
-loop {
-    let pc = self.cpu.registers.pc;
-    let instruction = self.memory.get_word(pc as usize);
-    self.cpu.registers.pc = pc.wrapping_add(1);
-
-    match instruction >> 12 {
-        0x1 => self.add(instruction),
-        0x5 => self.and(instruction),
-        0xF if instruction & 0xFF == 0x25 => return Ok(()), // HALT
-        _ => return Err(...),
-    }
-}
-```
-
-- Fetch reads the word at `PC`, then increments `PC` so offsets are relative to
-  the next instruction.
-- Decode extracts the opcode with `instruction >> 12`.
-- Execute matches the opcode and updates registers and condition flags.
+`Lc3::run` fetches, decodes, and executes one instruction per iteration. `PC` is
+incremented with `checked_add`, and all PC-relative and base-plus-offset
+addresses are computed with checked arithmetic. Invalid addresses, reserved
+opcodes, and unsupported trap vectors return an error with the offending `PC`.
 
 ### Implemented instructions
 
-| Opcode | Instruction | Notes |
-| :---: | :--- | :--- |
-| `0x1` | `ADD` | Register and immediate modes |
-| `0x5` | `AND` | Register and immediate modes |
-| `0xF` | `TRAP x25` | `HALT`, returns from `run` |
+| Opcode | Instruction |
+| :---: | :--- |
+| `0x0` | `BR`, `BRn`, `BRz`, `BRp`, `BRnz`, `BRnp`, `BRzp`, `BRnzp` |
+| `0x1` | `ADD` |
+| `0x2` | `LD` |
+| `0x3` | `ST` |
+| `0x4` | `JSR`, `JSRR` |
+| `0x5` | `AND` |
+| `0x6` | `LDR` |
+| `0x7` | `STR` |
+| `0x8` | `RTI` |
+| `0x9` | `NOT` |
+| `0xA` | `LDI` |
+| `0xB` | `STI` |
+| `0xC` | `JMP`, `RET` |
+| `0xE` | `LEA` |
+| `0xF` | `TRAP x20` (`GETC`), `x21` (`OUT`), `x22` (`PUTS`), `x23` (`IN`), `x24` (`PUTSP`), `x25` (`HALT`), `x26` (`GETC_NB`) |
 
-Any other opcode returns an error with the opcode and the `PC` where it was
-found. New instructions can be added by extending the match in `run`.
+Opcode `0xD` is reserved and returns an error.
+
+`GETC_NB` (`TRAP x26`) is a non-blocking extension to the standard traps. It
+returns `0` in `R0` with the `Z` condition flag set when no input is available.
+When input is available, it reads one byte, stores it in `R0`, and updates the
+condition flags. When standard input is a terminal, the first `GETC_NB` call
+switches it to noncanonical, no-echo mode so keys are read without Enter; the
+original terminal settings are restored when execution ends.
+
+## AI DISCLOSURE
+
+AI was used only in the following places:
+
+- `program/`: writing the LC-3 assembly source, the assembling script, and
+  compiling the assembly into `program/main.lc3`.
+- `tests/`: writing all testing code.
+- `README.md`: writing the README as a whole.
+
+All other code in this repository, including `src/`, was written by a human.

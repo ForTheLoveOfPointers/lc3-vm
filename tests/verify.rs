@@ -161,9 +161,80 @@ fn test_main_program() {
         .spawn()
         .unwrap();
 
-    child.stdin.as_mut().unwrap().write_all(b"AB").unwrap();
+    child.stdin.as_mut().unwrap().write_all(b"q").unwrap();
     let output = child.wait_with_output().unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
 
     assert!(output.status.success());
-    assert_eq!(output.stdout, b"GETC> A\nInput a character> B Done!\n");
+    assert!(stdout.contains("SNAKE  Length: 3/64"));
+    assert!(stdout.contains("|     ###        |"));
+    assert!(stdout.contains("Move [WASD, Q]: "));
+    assert!(stdout.contains("Bye!"));
+}
+
+#[test]
+fn test_nonblocking_getc_without_input() {
+    use std::fs;
+    use std::process::{Command, Stdio};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    let path = std::env::temp_dir().join(format!("vm_getc_nb_empty_{}.lc3", std::process::id()));
+    fs::write(&path, [0xF0, 0x26, 0xF0, 0x21, 0xF0, 0x25]).unwrap();
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_vm"))
+        .args(["--program", path.to_str().unwrap()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut exited = false;
+    while Instant::now() < deadline {
+        if child.try_wait().unwrap().is_some() {
+            exited = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+
+    if !exited {
+        child.kill().unwrap();
+        child.wait().unwrap();
+        fs::remove_file(&path).ok();
+        panic!("GETC_NB blocked with no input available");
+    }
+
+    drop(child.stdin.take());
+    let output = child.wait_with_output().unwrap();
+    fs::remove_file(&path).ok();
+
+    assert!(output.status.success());
+    assert_eq!(output.stdout, vec![0]);
+}
+
+#[test]
+fn test_nonblocking_getc_with_input() {
+    use std::fs;
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let path = std::env::temp_dir().join(format!("vm_getc_nb_input_{}.lc3", std::process::id()));
+    fs::write(&path, [0xF0, 0x26, 0x05, 0xFE, 0xF0, 0x21, 0xF0, 0x25]).unwrap();
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_vm"))
+        .args(["--program", path.to_str().unwrap()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    child.stdin.as_mut().unwrap().write_all(b"A").unwrap();
+    drop(child.stdin.take());
+    let output = child.wait_with_output().unwrap();
+    fs::remove_file(&path).ok();
+
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"A");
 }

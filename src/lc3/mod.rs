@@ -1,4 +1,4 @@
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::path::PathBuf;
 
 use crate::memory::MEM_SIZE;
@@ -23,6 +23,8 @@ impl Lc3 {
     }
 
     pub fn run(&mut self) -> Result<(), String> {
+        let mut input = InputState::new();
+
         loop {
             let pc = self.cpu.registers.pc;
             let instruction = self.read_memory(pc)?;
@@ -56,6 +58,7 @@ impl Lc3 {
                     0x23 => self.in_char()?,
                     0x24 => self.putsp()?,
                     0x25 => return Ok(()),
+                    0x26 => self.getc_nb(&mut input)?,
                     vector => {
                         return Err(format!(
                             "Unsupported trap vector {:#x} at PC {:#06x}",
@@ -266,6 +269,14 @@ impl Lc3 {
         Ok(())
     }
 
+    fn getc_nb(&mut self, input: &mut InputState) -> Result<(), String> {
+        input.enable_raw_mode()?;
+        let byte = read_input_byte_nonblocking()?.unwrap_or(0);
+        self.cpu.registers.update(0, byte as u16);
+        self.cpu.registers.update_r_condition_reg(0);
+        Ok(())
+    }
+
     fn out(&self) -> Result<(), String> {
         let byte = self.cpu.registers.get(0) as u8;
         let mut stdout = io::stdout().lock();
@@ -358,17 +369,146 @@ impl Lc3 {
     }
 }
 
-fn read_input_byte() -> Result<u8, String> {
-    let mut stdin = io::stdin().lock();
-    let mut byte = [0u8; 1];
+// LC-3 extension: non-blocking getc uses InputState for a new type of TRAP.
+// This allows me to demonstrate the LC-3 functionality using the snake game compiled into program/
+// While this complicates the machine, it's a better demonstration of Rust code working at system-design level.
+struct InputState {
+    terminal: Option<TerminalGuard>,
+    terminal_checked: bool,
+}
 
-    loop {
-        match stdin.read(&mut byte) {
-            Ok(0) => return Err("Input failed: end of input".to_string()),
-            Ok(_) => return Ok(byte[0]),
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(format!("Input failed: {}", e)),
+impl InputState {
+    fn new() -> Self {
+        InputState {
+            terminal: None,
+            terminal_checked: false,
         }
+    }
+
+    fn enable_raw_mode(&mut self) -> Result<(), String> {
+        if !self.terminal_checked {
+            self.terminal = TerminalGuard::enable_for_stdin()?;
+            self.terminal_checked = true;
+        }
+        Ok(())
+    }
+}
+
+struct TerminalGuard {
+    original: libc::termios,
+}
+
+impl TerminalGuard {
+    fn enable_for_stdin() -> Result<Option<Self>, String> {
+        let fd = libc::STDIN_FILENO;
+
+        if unsafe { libc::isatty(fd) } != 1 {
+            return Ok(None);
+        }
+
+        let mut original: libc::termios = unsafe { std::mem::zeroed() };
+        if unsafe { libc::tcgetattr(fd, &mut original) } != 0 {
+            return Err(format!(
+                "GETC_NB terminal setup failed: {}",
+                io::Error::last_os_error()
+            ));
+        }
+
+        let mut raw = original;
+        raw.c_lflag &= !(libc::ICANON | libc::ECHO | libc::ISIG | libc::IEXTEN);
+        raw.c_iflag &= !(libc::IXON | libc::ICRNL);
+        raw.c_cc[libc::VMIN] = 1;
+        raw.c_cc[libc::VTIME] = 0;
+
+        if unsafe { libc::tcsetattr(fd, libc::TCSANOW, &raw) } != 0 {
+            return Err(format!(
+                "GETC_NB terminal setup failed: {}",
+                io::Error::last_os_error()
+            ));
+        }
+
+        Ok(Some(TerminalGuard { original }))
+    }
+}
+
+impl Drop for TerminalGuard {
+    fn drop(&mut self) {
+        unsafe {
+            libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &self.original);
+        }
+    }
+}
+
+fn read_input_byte() -> Result<u8, String> {
+    loop {
+        let mut byte = 0u8;
+        let read = unsafe {
+            libc::read(
+                libc::STDIN_FILENO,
+                &mut byte as *mut u8 as *mut libc::c_void,
+                1,
+            )
+        };
+
+        if read == 1 {
+            return Ok(byte);
+        }
+        if read == 0 {
+            return Err("Input failed: end of input".to_string());
+        }
+
+        let error = io::Error::last_os_error();
+        if error.kind() == io::ErrorKind::Interrupted {
+            continue;
+        }
+        return Err(format!("Input failed: {}", error));
+    }
+}
+
+fn read_input_byte_nonblocking() -> Result<Option<u8>, String> {
+    loop {
+        let mut descriptor = libc::pollfd {
+            fd: libc::STDIN_FILENO,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+
+        let ready = unsafe { libc::poll(&mut descriptor, 1, 0) };
+        if ready < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(format!("GETC_NB poll failed: {}", error));
+        }
+        if ready == 0 {
+            return Ok(None);
+        }
+
+        let mut byte = 0u8;
+        let read = unsafe {
+            libc::read(
+                libc::STDIN_FILENO,
+                &mut byte as *mut u8 as *mut libc::c_void,
+                1,
+            )
+        };
+
+        if read == 1 {
+            return Ok(Some(byte));
+        }
+        if read == 0 {
+            return Err("Input failed: end of input".to_string());
+        }
+
+        let error = io::Error::last_os_error();
+        if error.kind() == io::ErrorKind::Interrupted {
+            continue;
+        }
+        if error.kind() == io::ErrorKind::WouldBlock {
+            return Ok(None);
+        }
+        return Err(format!("Input failed: {}", error));
     }
 }
 
