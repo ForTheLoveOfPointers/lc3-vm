@@ -10,18 +10,16 @@ fetch-decode-execute loop.
 cargo run -- --program program/main.lc3
 ```
 
-The included program clears `R0`, adds `5`, subtracts `2`, then halts:
+The included `program/main.lc3` is a compiled signed-array accumulator. It sums
+`[12, -5, 0, 7, -3, 10]` with a looped subroutine, counts negative entries,
+computes the two's complement of the sum through an indirectly called
+subroutine, and restores a saved context with `RTI` before halting. It exercises
+all non-I/O LC-3 opcodes and writes its results to memory:
 
-```asm
-.ORIG x3000
-    AND  R0, R0, #0     ; x5020
-    ADD  R0, R0, #5     ; x1025
-    ADD  R0, R0, #-2    ; x103E
-    TRAP x25            ; xF025
-.END
-```
-
-It exits with `200 OK` once `HALT` executes.
+- `x3030`: sum (`21`)
+- `x3031`: negated sum (`-21`, `xFFEB`) via `STI`
+- `x3032`: negative element count (`2`)
+- `x3033`: copied sum (`21`) via `STR`
 
 ## Technical overview
 

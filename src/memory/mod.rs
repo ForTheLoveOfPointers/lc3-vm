@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use crate::cpu::PC_START;
 
-const MEM_SIZE: usize = usize::pow(2, 16);
+pub const MEM_SIZE: usize = usize::pow(2, 16);
 
 pub struct Memory {
     internal: [u16; MEM_SIZE],
