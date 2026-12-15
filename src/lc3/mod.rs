@@ -1,3 +1,4 @@
+use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
 use crate::{cpu::Cpu, memory::Memory};
@@ -42,14 +43,20 @@ impl Lc3 {
                 0xB => self.sti(instruction),
                 0xC => self.jmp(instruction),
                 0xE => self.lea(instruction),
-                0xF if instruction & 0xFF == 0x25 => return Ok(()),
-                0xF => {
-                    return Err(format!(
-                        "Unsupported trap vector {:#x} at PC {:#06x}",
-                        instruction & 0xFF,
-                        pc
-                    ));
-                }
+                0xF => match instruction & 0xFF {
+                    0x20 => self.getc()?,
+                    0x21 => self.out()?,
+                    0x22 => self.puts()?,
+                    0x23 => self.in_char()?,
+                    0x24 => self.putsp()?,
+                    0x25 => return Ok(()),
+                    vector => {
+                        return Err(format!(
+                            "Unsupported trap vector {:#x} at PC {:#06x}",
+                            vector, pc
+                        ));
+                    }
+                },
                 _ => {
                     return Err(format!(
                         "Unsupported opcode {:#x} at PC {:#06x}",
@@ -197,6 +204,118 @@ impl Lc3 {
         self.cpu.registers.update(6, sp.wrapping_add(2));
         self.cpu.registers.update(8, pc);
         self.cpu.registers.update(9, psr & 0x7);
+    }
+
+    fn getc(&mut self) -> Result<(), String> {
+        let byte = read_input_byte()?;
+        self.cpu.registers.update(0, byte as u16);
+        self.cpu.registers.update_r_condition_reg(0);
+        Ok(())
+    }
+
+    fn out(&self) -> Result<(), String> {
+        let byte = self.cpu.registers.get(0) as u8;
+        let mut stdout = io::stdout().lock();
+        stdout
+            .write_all(&[byte])
+            .map_err(|x| format!("OUT failed: {}", x))?;
+        stdout
+            .flush()
+            .map_err(|x| format!("OUT flush failed: {}", x))?;
+        Ok(())
+    }
+
+    fn puts(&self) -> Result<(), String> {
+        let mut address = self.cpu.registers.get(0);
+        let mut stdout = io::stdout().lock();
+
+        for _ in 0..=u16::MAX {
+            let word = self.memory.get_word(address as usize);
+            if word == 0 {
+                stdout
+                    .flush()
+                    .map_err(|x| format!("PUTS flush failed: {}", x))?;
+                return Ok(());
+            }
+
+            stdout
+                .write_all(&[(word & 0xFF) as u8])
+                .map_err(|x| format!("PUTS failed: {}", x))?;
+            address = address.wrapping_add(1);
+        }
+
+        Err("PUTS failed: unterminated string".to_string())
+    }
+
+    fn in_char(&mut self) -> Result<(), String> {
+        {
+            let mut stdout = io::stdout().lock();
+            stdout
+                .write_all(b"Input a character> ")
+                .map_err(|x| format!("IN failed: {}", x))?;
+            stdout
+                .flush()
+                .map_err(|x| format!("IN flush failed: {}", x))?;
+        }
+
+        let byte = read_input_byte()?;
+
+        {
+            let mut stdout = io::stdout().lock();
+            stdout
+                .write_all(&[byte])
+                .map_err(|x| format!("IN echo failed: {}", x))?;
+            stdout
+                .flush()
+                .map_err(|x| format!("IN echo flush failed: {}", x))?;
+        }
+
+        self.cpu.registers.update(0, byte as u16);
+        self.cpu.registers.update_r_condition_reg(0);
+        Ok(())
+    }
+
+    fn putsp(&self) -> Result<(), String> {
+        let mut address = self.cpu.registers.get(0);
+        let mut stdout = io::stdout().lock();
+
+        for _ in 0..=u16::MAX {
+            let word = self.memory.get_word(address as usize);
+            if word == 0 {
+                stdout
+                    .flush()
+                    .map_err(|x| format!("PUTSP flush failed: {}", x))?;
+                return Ok(());
+            }
+
+            let low = (word & 0xFF) as u8;
+            let high = (word >> 8) as u8;
+            stdout
+                .write_all(&[low])
+                .map_err(|x| format!("PUTSP failed: {}", x))?;
+            if high != 0 {
+                stdout
+                    .write_all(&[high])
+                    .map_err(|x| format!("PUTSP failed: {}", x))?;
+            }
+            address = address.wrapping_add(1);
+        }
+
+        Err("PUTSP failed: unterminated string".to_string())
+    }
+}
+
+fn read_input_byte() -> Result<u8, String> {
+    let mut stdin = io::stdin().lock();
+    let mut byte = [0u8; 1];
+
+    loop {
+        match stdin.read(&mut byte) {
+            Ok(0) => return Err("Input failed: end of input".to_string()),
+            Ok(_) => return Ok(byte[0]),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(format!("Input failed: {}", e)),
+        }
     }
 }
 

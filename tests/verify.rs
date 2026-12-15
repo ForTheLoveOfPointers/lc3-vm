@@ -145,21 +145,25 @@ fn test_reserved_and_bad_trap() {
     let mut reserved = vm_with(&[(0x3000, 0xD000)]);
     assert!(reserved.run().is_err());
 
-    let mut trap = vm_with(&[(0x3000, 0xF020)]);
+    let mut trap = vm_with(&[(0x3000, 0xF026)]);
     assert!(trap.run().is_err());
 }
 
 #[test]
 fn test_main_program() {
-    let mut lc3 = Lc3::new("program/main.lc3".into());
-    assert!(lc3.run().is_ok());
-    assert_eq!(lc3.memory.get_word(0x3030), 21);
-    assert_eq!(lc3.memory.get_word(0x3032), 2);
-    assert_eq!(lc3.memory.get_word(0x3033), 21);
-    assert_eq!(lc3.memory.get_word(0x3031), (-21i16) as u16);
-    assert_eq!(lc3.cpu.registers.r2, (-21i16) as u16);
-    assert_eq!(lc3.cpu.registers.r4, 2);
-    assert_eq!(lc3.cpu.registers.r6, 0x4000);
-    assert_eq!(lc3.cpu.registers.cond, 2);
-    assert_eq!(lc3.cpu.registers.pc, 0x3018);
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_vm"))
+        .args(["--program", "program/main.lc3"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    child.stdin.as_mut().unwrap().write_all(b"AB").unwrap();
+    let output = child.wait_with_output().unwrap();
+
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"GETC> A\nInput a character> B Done!\n");
 }

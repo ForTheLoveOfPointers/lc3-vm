@@ -10,16 +10,16 @@ fetch-decode-execute loop.
 cargo run -- --program program/main.lc3
 ```
 
-The included `program/main.lc3` is a compiled signed-array accumulator. It sums
-`[12, -5, 0, 7, -3, 10]` with a looped subroutine, counts negative entries,
-computes the two's complement of the sum through an indirectly called
-subroutine, and restores a saved context with `RTI` before halting. It exercises
-all non-I/O LC-3 opcodes and writes its results to memory:
+The included `program/main.lc3` exercises every implemented trap: it prints a
+prompt with `PUTS`, reads a character with `GETC`, prints it with `OUT`, reads
+another character with `IN`, prints a packed string with `PUTSP`, and halts.
 
-- `x3030`: sum (`21`)
-- `x3031`: negated sum (`-21`, `xFFEB`) via `STI`
-- `x3032`: negative element count (`2`)
-- `x3033`: copied sum (`21`) via `STR`
+```bash
+printf 'AB' | cargo run -- --program program/main.lc3
+# outputs:
+# GETC> A
+# Input a character> B Done!
+```
 
 ## Technical overview
 
