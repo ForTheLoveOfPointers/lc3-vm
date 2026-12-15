@@ -5,7 +5,7 @@ use vm::memory::Memory;
 fn vm_with(words: &[(u16, u16)]) -> Lc3 {
     let mut memory = Memory::new();
     for &(address, word) in words {
-        memory.set_word(address as usize, word);
+        memory.set_word(address as usize, word).unwrap();
     }
     Lc3 {
         cpu: Cpu::new(),
@@ -39,7 +39,7 @@ fn test_ld_st() {
     assert!(lc3.run().is_ok());
     assert_eq!(lc3.cpu.registers.r1, 0x0042);
     assert_eq!(lc3.cpu.registers.r2, 0x0043);
-    assert_eq!(lc3.memory.get_word(0x3006), 0x0043);
+    assert_eq!(lc3.memory.get_word(0x3006).copied(), Some(0x0043));
 }
 
 #[test]
@@ -54,7 +54,7 @@ fn test_ldr_str() {
     ]);
     assert!(lc3.run().is_ok());
     assert_eq!(lc3.cpu.registers.r3, 0x1234);
-    assert_eq!(lc3.memory.get_word(0x3011), 0x1234);
+    assert_eq!(lc3.memory.get_word(0x3011).copied(), Some(0x1234));
 }
 
 #[test]
@@ -69,7 +69,7 @@ fn test_ldi_sti() {
     ]);
     assert!(lc3.run().is_ok());
     assert_eq!(lc3.cpu.registers.r1, 0xBEEF);
-    assert_eq!(lc3.memory.get_word(0x3011), 0xBEEF);
+    assert_eq!(lc3.memory.get_word(0x3011).copied(), Some(0xBEEF));
 }
 
 #[test]

@@ -38,11 +38,19 @@ impl Memory {
         Ok(())
     }
 
-    pub fn get_word(&self, i: usize) -> u16 {
-        self.internal[i]
+    pub fn get_word(&self, i: usize) -> Option<&u16> {
+        self.internal.get(i)
     }
 
-    pub fn set_word(&mut self, i: usize, w: u16) {
+    pub fn set_word(&mut self, i: usize, w: u16) -> Result<(), String> {
+        if MEM_SIZE <= i {
+            return Err(format!(
+                "Out of bounds. Word can't be set beyond index {}, but tried to set word at index {}",
+                MEM_SIZE - 1,
+                i
+            ));
+        }
         self.internal[i] = w;
+        Ok(())
     }
 }
